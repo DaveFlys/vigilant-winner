@@ -134,6 +134,91 @@ Time-of-day is stored as `hour * 4 + (minute / 15)` — 15-minute
 resolution from midnight. Date is `month, day` binary. Body is
 timexscii. Lives inside an EEPROM block (`0x90`-family).
 
+## Built-in apps, capacity, and WristApps
+
+### The five built-in apps
+
+The watch's UI exposes five data sections, each backed by a region of the
+2 KB EEPROM:
+
+| App | Theoretical max | Per-entry fields |
+|---|---|---|
+| Time zones | 2 (TZ1 + TZ2) | name (3 timexscii chars), 12/24h, date fmt, DST |
+| Alarms | 5 | hour, minute, weekday/monthly/yearly flags, audible, 8-char timexscii message |
+| Appointments | ~250 | month, day, time-of-day in 15-min units, timexscii body |
+| Anniversaries | ~250 | month, day, timexscii body (no time-of-day) |
+| Phone numbers | ~500 | name, number, type |
+| To-do / Lists | shared | priority, timexscii body |
+
+Those upper bounds are **shared against a single 2 KB EEPROM**. "500
+phone numbers" only holds if you load nothing else. Realistic working
+capacity for a mixed dataset is a few dozen of each. Encode budget
+accordingly. **[VERIFY]** the exact byte cost per entry — synthead's
+EEPROM serializers are the source of truth.
+
+### Hardware budget
+
+- **CPU:** Motorola **68HC05** (the 6805 family).
+- **ROM:** 16 KB (system firmware + the five built-in apps).
+- **RAM:** ~1.25 KB total, of which only ~804 bytes are user-area
+  **shared with the melody buffer**.
+- **EEPROM:** 2 KB (vs 1 KB on the Datalink 70 — this is the 150's
+  headline upgrade).
+- **No back-channel.** Optical sync is one-way. The only feedback during
+  a sync is the watch's beep and on-screen progress.
+
+### WristApps (custom 6805 code)
+
+The Datalink 150 will execute uploaded machine code as a new mode
+between TIME and the data apps. This is how Timex shipped optional apps
+(stopwatch, world clock, countdown, dice, hex time) after the watch
+left the factory.
+
+- **Format:** `.ZAP` file — raw 6805 machine code with a small header.
+  Shipped to the watch via a framed packet (type byte ~`0x76`, lives in
+  the EEPROM-family transport).
+- **Load address:** fixed at **`$0110`** in RAM. **No relocation** —
+  assembler emits position-dependent code for that address. Anything
+  built for a different watch model will not run.
+- **Size budget:** ~760 bytes with the default melody; shrinks the more
+  custom melody you load.
+- **What a WristApp can do:** read buttons, drive the LCD, read RTC,
+  beep, read embedded constants, and call system services via a fixed
+  vector table in ROM (clock read, LCD primitives, beep, etc.).
+- **Authoritative spec:** John Toebes' *Datalink Wristapp Programmer's
+  Reference* (PDF at toebes.com/Datalink/) — vector table, calling
+  conventions, ZAP header layout. Treat this as the spec we implement
+  against.
+- **Toolchain available today:**
+  - `synthead/timex-datalink-assembler` — Docker+Wine wrapper around the
+    original 1997 Win32 `asm6805` assembler. Source is `.ZSM`, output is
+    `.ZAP`. Runs as a normal CLI on Linux/macOS once Docker is up.
+  - `taviso/timex` — small C-based "hello world" path (targets the later
+    m851 USB watch; useful as a worked example, not directly drop-in for
+    the 150).
+- **Sound schemes (`.SPC`)** use the same assembler and packet path;
+  they redefine the alert melodies.
+
+For our purposes the WristApp pipeline is **"opaque blob upload"**: the
+host treats the `.ZAP` as bytes, frames it, and sends it. The Python
+side does not need to understand 6805 instructions — only the
+container.
+
+### Two distinct flavours of "reprogramming"
+
+Worth keeping straight as the project grows:
+
+1. **Custom *data* in built-in apps.** Trivial once Protocol 3 works.
+   Appointments / anniversaries / phone book all accept arbitrary
+   timexscii bodies — you can repurpose them as generic note storage
+   without touching firmware.
+2. **Custom *code* via WristApps.** Genuinely new UI / behaviour, but
+   you're writing 6805 assembly against ~800 bytes and a documented
+   vector table.
+
+Both paths share the same optical transport, so the LED blaster and the
+framing layer don't change either way.
+
 ## LED hardware
 
 Datalink-era optical front-ends are designed for **CRT phosphor light**,

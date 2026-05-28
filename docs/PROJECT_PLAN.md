@@ -38,11 +38,15 @@ vigilant-winner/
 │   │   │   ├── time.py             ← 0x32 …
 │   │   │   ├── alarm.py            ← 0x50 …
 │   │   │   ├── eeprom.py           ← 0x90-family, appts/phone/anniv/list
-│   │   │   ├── wrist_app.py        ← .ZAP loader
+│   │   │   ├── wrist_app.py        ← .ZAP framer (treats ZAP as opaque blob)
+│   │   │   ├── sound_theme.py      ← .SPC framer (same blob path)
 │   │   │   └── timexscii.py        ← 6-bit char packing
 │   │   ├── serial_link.py          ← host ↔ firmware wire framing
 │   │   └── cli.py                  ← `datalink150 sync-time`, etc.
 │   └── tests/                      ← golden-vector tests against known byte streams
+├── examples/
+│   └── wristapps/                  ← example .ZSM sources + built .ZAP
+│       └── hello.zsm               ← canonical first WristApp
 └── firmware/
     └── datalink_blaster/
         ├── datalink_blaster.ino
@@ -62,6 +66,11 @@ A few intentional choices:
 - **No EEPROM / WristApp / sound code in v1.** Time + one appointment +
   one alarm is the v1 surface area. Everything else lands once the watch
   is provably accepting data.
+- **WristApps are opaque blobs to the Python side.** We do not bundle
+  an assembler. To build a custom `.ZAP`, the user invokes
+  `synthead/timex-datalink-assembler` (Docker+Wine wrapper around the
+  original `asm6805`) and hands the resulting file to our CLI. Same
+  story for `.SPC` sound schemes. Our job stops at framing + transport.
 
 ## Host ↔ firmware wire format
 
@@ -170,7 +179,13 @@ In order, smallest reviewable steps:
 3. `firmware/datalink_blaster/` — minimal `BLAST` + `SET_TIMING`
    firmware, defaults from `PROTOCOL_RESEARCH.md`.
 4. `cli.py sync-time` — one command, runs Test 2 end-to-end.
-5. Then: appointments, alarms, phone, EEPROM, WristApps. In that order.
+5. EEPROM packet family + timexscii. Unlocks appointments, anniversaries,
+   phone book, lists, and alarms all at once (they share the EEPROM
+   transport).
+6. `cli.py load-wristapp PATH.zap` — frame a prebuilt `.ZAP` and ship it.
+   Add `examples/wristapps/hello.zsm` + a one-line build note pointing
+   at `asm6805`.
+7. Sound schemes (`.SPC`) via the same path.
 
 ## Open questions for you
 
